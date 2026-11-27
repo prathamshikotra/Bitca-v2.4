@@ -1,166 +1,503 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { MessageSquare, X, Send, Bot } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bot,
+  Calendar,
+  Clock,
+  Compass,
+  ExternalLink,
+  FileText,
+  Info,
+  MapPin,
+  MessageSquare,
+  RotateCcw,
+  Send,
+  Ticket,
+  Trophy,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
+import { answerQuery, type Card } from './structuredEngine';
+import { loadKnowledge } from './liveKnowledge';
 
-const KNOWLEDGE_BASE: Record<string, string> = {
-  bitca: 'BitCa v2.4 is the official tech club of the Department of Computer Applications at K.C. College, under HSNC University. We explore emerging tech, AI, cloud engineering, and hands-on workshops.',
-  visionexa: 'Visionexa \'26 is our flagship inter-collegiate tech fest featuring seven dimensional universes: Techverse, Gameverse, Vibeverse, AIverse, Cyberverse, Humanverse, and Futureverse with competitive prize pools!',
-  universes: 'Multiverse 404 features 7 interactive 3D universes: Techverse (Innovation), Gameverse (Play), Vibeverse (Expression), AIverse (Artificial Intelligence), Cyberverse (Digital Survival), Humanverse (Human Identity), and Futureverse (Possibilities). Click [ MULTIVERSE PORTAL ] to explore them!',
-  multiverse: 'Multiverse 404 — Reality Not Found is the theme of Visionexa \'26. Scroll to the Events Portal and click [ MULTIVERSE PORTAL ] to dive into the interactive 3D Cosmic Web and all 7 universes!',
-  portal: 'Scroll down to the Events Portal section and click [ MULTIVERSE PORTAL ] to enter the 3D Multiverse 404 Cosmic Web experience.',
-  date: 'Visionexa \'26 is counting down to 21 December 2026. Check the live countdown timer right here on the home page!',
-  techverse: 'Techverse is Sector 01 — The Universe of Innovation, featuring Quantum Network Matrix and Runtime Code Speedrun.',
-  gameverse: 'Gameverse is Sector 02 — The Universe of Play, featuring Grid Arena Tournament and HUD Mechanics Prototyping.',
-  vibeverse: 'Vibeverse is Sector 03 — The Universe of Expression, featuring Spectral Soundwave DJ Set and Audio Waveform Synthesis.',
-  aiverse: 'AIverse is Sector 04 — The Universe of Artificial Intelligence, featuring Neural Logic Masterclass and Generative Models Hackathon.',
-  cyberverse: 'Cyberverse is Sector 05 — The Universe of Digital Survival, featuring Zero Trust Protocol Breach and Encrypted Network Sprint.',
-  humanverse: 'Humanverse is Sector 06 — The Universe of Human Identity, featuring Creative Identity Lab and Human Ingenuity Challenge.',
-  futureverse: 'Futureverse is Sector 07 — The Universe of Possibilities, featuring Deep Space Propulsion and Habitat Genesis Workshop.',
-  'kc college': 'K.C. College is a premier heritage institution in Churchgate, Mumbai, operating under HSNC University.',
-  principal: 'Dr. Tejashree V. Shanbhag is the I/C Principal of K.C. College, bringing 30+ years of scholarly excellence and guidance.',
-  vc: 'Dr. Hemlata K. Baghla is the Vice Chancellor of HSNC University. She completed her Ph.D. at age 25, has published over 200 research papers, and holds the honorary rank of Colonel.',
-  geeta: 'Ms. Geeta Brijwani is the Coordinator for BCA (M.Sc, M.Phil, MBA) and has guided hundreds of students to tech industry leadership.',
-  hackathon: 'The Visionexa 24h Hackathon challenges teams of 2-4 to build functional tech prototypes. Prize pool is ₹15,000 + trophy + certificates!',
-  'squid game': 'The Squid Game Survival Trials feature 5 intense challenge rounds: Ddakji, Blindfold Maze, Flip Stones, Marbles, and the Escape Room.',
-  roboverse: 'Roboverse is our robotics and AI hardware exhibition on Day 1 in the Tech Exhibition Hall.',
-  events: 'Our 7 Universes host exciting events across Techverse, Gameverse, Vibeverse, AIverse, Cyberverse, Humanverse, and Futureverse — enter the Multiverse Portal to inspect every sector!',
+type Sender = 'bot' | 'user';
+type ChatMessage = {
+  text: string;
+  sender: Sender;
+  cards?: Card[];
+  suggestions?: string[];
+};
+
+const QUICK_PROMPTS = [
+  { label: 'About BitCa v2.4', query: 'What is BitCA?', icon: Info },
+  { label: 'Explore Visionexa', query: 'What is Visionexa?', icon: Compass },
+  { label: 'Meet our team', query: 'Who are the current core team?', icon: Users },
+  { label: 'Events & registration', query: 'Show upcoming Visionexa events and registration', icon: Calendar },
+] as const;
+
+const EVENT_FIELD_LABELS = new Set([
+  'Date',
+  'Time',
+  'Venue',
+  'Eligibility',
+  'Fee',
+  'Prizes',
+  'Rules',
+]);
+
+function isEventCard(card: Card): boolean {
+  if (card.link) return true;
+  return card.fields.some((field) => EVENT_FIELD_LABELS.has(field.label));
+}
+
+function getEventFieldIcon(label: string) {
+  switch (label) {
+    case 'Date':
+      return Calendar;
+    case 'Time':
+      return Clock;
+    case 'Venue':
+      return MapPin;
+    case 'Eligibility':
+      return Users;
+    case 'Fee':
+      return Ticket;
+    case 'Prizes':
+      return Trophy;
+    case 'Rules':
+      return FileText;
+    default:
+      return Info;
+  }
+}
+
+function renderMessageText(text: string): React.ReactNode {
+  const parts = text.split(/(https:\/\/[^\s]+)/g);
+  return parts.map((part, index) => {
+    if (/^https:\/\/[^\s]+$/.test(part)) {
+      return (
+        <a
+          key={index}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#55D9F4] underline underline-offset-2 hover:text-[#86E5F8] break-all transition-colors duration-150"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={index}>{part}</React.Fragment>;
+  });
+}
+
+const ProfileAvatar: React.FC<{ photo?: string; name: string }> = ({ photo, name }) => {
+  const [hasError, setHasError] = useState(false);
+
+  if (!photo || hasError) {
+    return (
+      <div
+        className="w-12 h-12 rounded-lg bg-[#141923] border border-white/10 flex items-center justify-center shrink-0 text-[#94A3B8]"
+        aria-hidden="true"
+      >
+        <User className="w-5 h-5" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={photo}
+      alt={name}
+      loading="lazy"
+      decoding="async"
+      onError={() => setHasError(true)}
+      className="w-12 h-12 rounded-lg object-cover border border-white/10 shrink-0 bg-[#141923]"
+    />
+  );
+};
+
+const PersonProfileCard: React.FC<{ card: Card }> = ({ card }) => {
+  const visibleFields = card.fields.filter((field) => field.value?.trim());
+
+  return (
+    <article className="mt-2.5 rounded-xl bg-[#0D1119] border border-white/10 overflow-hidden text-left">
+      <div className="p-3 flex items-center gap-3">
+        <ProfileAvatar photo={card.photo} name={card.title} />
+        <div className="min-w-0 flex-1">
+          <h5 className="text-sm font-semibold text-[#E8EDF5] leading-snug break-words">
+            {card.title}
+          </h5>
+          {card.subtitle && (
+            <p className="text-xs text-[#94A3B8] mt-0.5 leading-snug break-words">
+              {card.subtitle}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {visibleFields.length > 0 && (
+        <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]">
+          {visibleFields.map((field) => (
+            <div key={field.label} className="px-3 py-2.5">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
+                {field.label}
+              </div>
+              <p className="text-xs text-[#E8EDF5] mt-1 leading-relaxed whitespace-pre-line break-words">
+                {field.value}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+};
+
+const EventDetailCard: React.FC<{ card: Card }> = ({ card }) => {
+  const visibleFields = card.fields.filter((field) => field.value?.trim());
+
+  return (
+    <article className="mt-2.5 rounded-xl bg-[#0D1119] border border-white/10 overflow-hidden text-left">
+      <div className="p-3 border-b border-white/[0.07]">
+        {card.subtitle && (
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[#55D9F4]">
+            {card.subtitle}
+          </p>
+        )}
+        <h5 className="text-sm font-semibold text-[#E8EDF5] mt-0.5 leading-snug break-words">
+          {card.title}
+        </h5>
+      </div>
+
+      {visibleFields.length > 0 && (
+        <div className="p-3 space-y-2.5">
+          {visibleFields.map((field) => {
+            const FieldIcon = getEventFieldIcon(field.label);
+            return (
+              <div key={field.label} className="flex items-start gap-2.5">
+                <FieldIcon className="w-3.5 h-3.5 text-[#94A3B8] shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-[11px] font-medium text-[#94A3B8] block leading-tight">
+                    {field.label}
+                  </span>
+                  <p className="text-xs text-[#E8EDF5] mt-0.5 leading-relaxed whitespace-pre-line break-words">
+                    {field.value}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {card.link && (
+        <div className="px-3 pb-3 pt-1">
+          <a
+            href={card.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-[#55D9F4]/15 hover:bg-[#55D9F4]/25 border border-[#55D9F4]/40 text-[#55D9F4] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+          >
+            <span>Register</span>
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </a>
+        </div>
+      )}
+    </article>
+  );
 };
 
 export const ChatbotModal: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<Array<{ text: string; sender: 'bot' | 'user' }>>([
-    {
-      text: 'Greetings! I am the BitCa v2.4 AI Assistant. Ask me about our 7 Universes, Visionexa \'26 events, K.C. College, or club activities!',
-      sender: 'bot',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [lastTopic, setLastTopic] = useState<string | undefined>();
+  const [isThinking, setIsThinking] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+
+  const requestRef = useRef(0);
+  const busyRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const replyTimersRef = useRef<number[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const hasStarted = messages.length > 0;
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isOpen]);
+    if (isOpen) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, isThinking, isOpen]);
 
   useEffect(() => {
-    return () => {
-      replyTimersRef.current.forEach((id) => window.clearTimeout(id));
-      replyTimersRef.current = [];
-    };
-  }, []);
+    if (!isOpen || typeof window === 'undefined') return;
 
-  const handleSend = () => {
-    const query = input.trim();
-    if (!query) return;
-
-    const newMessages = [...messages, { text: query, sender: 'user' as const }];
-    setMessages(newMessages);
-    setInput('');
-
-    const timerId = window.setTimeout(() => {
-      const lower = query.toLowerCase();
-      let reply = "That's an intriguing question! I can provide info about our Seven Universes, Visionexa '26 events, portal access, K.C. College, or our leadership team. Try asking about 'Hackathon', 'Universes', or 'Portal'!";
-
-      for (const [key, val] of Object.entries(KNOWLEDGE_BASE)) {
-        if (lower.includes(key)) {
-          reply = val;
-          break;
-        }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
       }
+    };
+    window.addEventListener('keydown', handleKeyDown);
 
-      setMessages((prev) => [...prev, { text: reply, sender: 'bot' }]);
-    }, 350);
-    replyTimersRef.current.push(timerId);
+    const vv = window.visualViewport;
+    if (!vv) {
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+
+    const updateViewport = () => setViewportHeight(vv.height);
+    updateViewport();
+    vv.addEventListener('resize', updateViewport);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      vv.removeEventListener('resize', updateViewport);
+    };
+  }, [isOpen]);
+
+  const handleReset = () => {
+    requestRef.current++;
+    busyRef.current = false;
+    setIsThinking(false);
+    setMessages([]);
+    setLastTopic(undefined);
+    setInput('');
+    inputRef.current?.focus();
   };
 
+  const handleSend = (value = input) => {
+    const query = value.trim();
+    if (!query || busyRef.current) return;
+
+    busyRef.current = true;
+    const token = ++requestRef.current;
+
+    setMessages((prev) => [...prev, { text: query, sender: 'user' }]);
+    setInput('');
+    setIsThinking(true);
+
+    void (async () => {
+      try {
+        const data = await loadKnowledge();
+        if (token !== requestRef.current) return;
+
+        const result = answerQuery(query, lastTopic, data.rows, data.people, data.events);
+        setLastTopic(result.topic);
+        setMessages((prev) => [
+          ...prev,
+          {
+            text: result.answer,
+            sender: 'bot',
+            cards: result.cards,
+            suggestions: result.suggestions,
+          },
+        ]);
+      } finally {
+        if (token === requestRef.current) {
+          setIsThinking(false);
+          busyRef.current = false;
+        }
+      }
+    })();
+  };
+
+  const windowMaxHeightStyle =
+    viewportHeight !== null
+      ? { maxHeight: `${Math.max(280, Math.round(viewportHeight - 96))}px` }
+      : undefined;
+
   return (
-    <>
-      {/* Floating Toggle Button */}
+    <div className="font-sans">
+      {/* Floating Launcher */}
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-40 p-3.5 sm:p-4 rounded-xl bg-[#050810]/95 border border-[#06b6d4]/50 text-[#06b6d4] hover:text-white hover:border-[#06b6d4] shadow-[0_0_24px_rgba(6,182,212,0.25)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
-        aria-label="Toggle BitCa v2.4 AI Chatbot"
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] sm:bottom-6 sm:right-6 z-40 w-[54px] h-[54px] rounded-full bg-[#080B11] border border-[#55D9F4]/45 text-[#55D9F4] hover:bg-[#0D1119] hover:border-[#55D9F4]/80 hover:text-[#E8EDF5] shadow-lg shadow-black/50 flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+        aria-label={isOpen ? 'Close BitCa v2.4 AI' : 'Open BitCa v2.4 AI'}
+        aria-expanded={isOpen}
       >
-        {isOpen ? <X className="w-5 h-5 sm:w-6 sm:h-6"/> : <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6"/>}
+        {isOpen ? (
+          <X className="w-5 h-5" aria-hidden="true" />
+        ) : (
+          <MessageSquare className="w-5 h-5" aria-hidden="true" />
+        )}
       </button>
 
       {/* Chat Window */}
       {isOpen && (
-        <div className="fixed bottom-20 right-4 left-4 sm:left-auto sm:bottom-24 sm:right-6 z-50 sm:w-96 bg-[#050810]/95 border border-[#06b6d4]/30 rounded-xl shadow-2xl flex flex-col overflow-hidden">
+        <section
+          style={windowMaxHeightStyle}
+          className="fixed left-3 right-3 sm:left-auto sm:right-6 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.25rem)] sm:bottom-[calc(1.5rem+4.25rem)] z-50 sm:w-[404px] h-[min(540px,calc(100dvh-6.25rem-env(safe-area-inset-bottom)))] sm:h-[min(560px,calc(100dvh-7.75rem))] bg-[#080B11] border border-white/10 rounded-[18px] shadow-2xl shadow-black/70 flex flex-col overflow-hidden"
+          aria-label="BitCa v2.4 AI chat"
+        >
           {/* Header */}
-          <div className="p-4 bg-black/80 border-b border-[#06b6d4]/20 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-lg bg-[#06b6d4]/10 text-[#06b6d4] border border-[#06b6d4]/30">
-                <Bot className="w-4 h-4"/>
+          <header className="px-4 py-3.5 bg-[#0D1119] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[#141923] border border-white/10 flex items-center justify-center shrink-0 text-[#55D9F4]">
+                <Bot className="w-4 h-4" aria-hidden="true" />
               </div>
-              <div>
-                <h4 className="text-xs font-bold text-white font-['Orbitron'] tracking-wider">
-                  BitCa v2.4 AI Assistant
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-[#E8EDF5] tracking-tight leading-tight truncate">
+                  BitCa v2.4 AI
                 </h4>
-                <span className="text-[10px] text-[#94a3b8] font-['Space_Mono'] block mt-0.5 uppercase tracking-widest">
-                  Multiverse Guide
-                </span>
+                <p className="text-xs text-[#94A3B8] mt-0.5 leading-tight truncate">
+                  Your campus &amp; fest assistant
+                </p>
               </div>
             </div>
-            <button
-              onClick={() => setIsOpen(false)}
-              className="p-1.5 rounded-lg text-[#94a3b8] hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-              aria-label="Close chat"
-            >
-              <X className="w-4 h-4"/>
-            </button>
-          </div>
 
-          {/* Messages */}
-          <div className="p-4 h-72 overflow-y-auto space-y-3 font-['Plus_Jakarta_Sans'] text-xs sm:text-sm">
-            {messages.map((msg, i) => (
-              <div
-                key={i}
-                className={`flex gap-2 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                {msg.sender === 'bot' && (
-                  <div className="w-6 h-6 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/25 text-[#06b6d4] flex items-center justify-center shrink-0 mt-0.5">
-                    <Bot className="w-3.5 h-3.5"/>
-                  </div>
-                )}
-                <div
-                  className={`p-3 rounded-xl max-w-[82%] leading-relaxed ${
-                    msg.sender === 'user'
-                      ? 'bg-[#06b6d4] text-black font-medium rounded-br-none'
-                      : 'bg-black/70 text-white border border-[#06b6d4]/20 rounded-bl-none'
-                  }`}
+            <div className="flex items-center gap-1 shrink-0">
+              {hasStarted && (
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  title="Reset conversation"
+                  aria-label="Reset conversation"
+                  className="w-9 h-9 rounded-lg text-[#94A3B8] hover:text-[#E8EDF5] hover:bg-[#141923] flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
                 >
-                  {msg.text}
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                title="Close"
+                aria-label="Close chat"
+                className="w-9 h-9 rounded-lg text-[#94A3B8] hover:text-[#E8EDF5] hover:bg-[#141923] flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </header>
+
+          {/* Body */}
+          <div
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 space-y-3.5 cosmic-scroll"
+            aria-live="polite"
+          >
+            {!hasStarted ? (
+              <div className="py-2 space-y-5">
+                <div className="space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-[#141923] border border-[#55D9F4]/25 flex items-center justify-center text-[#55D9F4]">
+                    <Bot className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h5 className="text-base font-semibold text-[#E8EDF5] tracking-tight">
+                      How can I help you?
+                    </h5>
+                    <p className="text-sm text-[#94A3B8] leading-relaxed">
+                      Explore BitCa v2.4, Visionexa, our team, events and campus information.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {QUICK_PROMPTS.map(({ label, query, icon: PromptIcon }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => handleSend(query)}
+                      className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#141923] hover:bg-[#19202D] border border-white/[0.08] hover:border-[#55D9F4]/35 text-left flex items-center gap-2.5 text-[13px] font-medium text-[#E8EDF5] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+                    >
+                      <PromptIcon className="w-4 h-4 text-[#55D9F4] shrink-0" aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
-            ))}
+            ) : (
+              <>
+                {messages.map((msg, index) => {
+                  const isUser = msg.sender === 'user';
+                  return (
+                    <div
+                      key={`${index}-${msg.sender}`}
+                      className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                    >
+                      <div
+                        className={`px-3.5 py-2.5 max-w-[90%] text-[14.5px] sm:text-sm leading-[1.5] text-[#E8EDF5] whitespace-pre-line break-words [overflow-wrap:anywhere] ${
+                          isUser
+                            ? 'bg-[#142B36] border border-[#55D9F4]/20 rounded-2xl rounded-tr-sm'
+                            : 'bg-[#141923] border border-white/[0.07] rounded-2xl rounded-tl-sm'
+                        }`}
+                      >
+                        <div>{renderMessageText(msg.text)}</div>
+
+                        {msg.cards && msg.cards.length > 0 && (
+                          <div className="space-y-2.5 mt-1">
+                            {msg.cards.map((card, cardIndex) =>
+                              isEventCard(card) ? (
+                                <EventDetailCard key={`${card.title}-${cardIndex}`} card={card} />
+                              ) : (
+                                <PersonProfileCard key={`${card.title}-${cardIndex}`} card={card} />
+                              ),
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {!isUser && msg.suggestions && msg.suggestions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2 max-w-[92%]">
+                          {msg.suggestions.map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              type="button"
+                              disabled={isThinking}
+                              onClick={() => handleSend(suggestion)}
+                              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#0D1119] hover:bg-[#141923] border border-[#55D9F4]/25 hover:border-[#55D9F4]/50 text-xs font-medium text-[#55D9F4] text-left disabled:opacity-45 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+                            >
+                              {suggestion}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {isThinking && (
+                  <div className="flex justify-start">
+                    <div className="px-3.5 py-2 rounded-2xl rounded-tl-sm bg-[#141923] border border-white/[0.07] text-xs text-[#94A3B8]">
+                      Thinking...
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input form */}
+          {/* Input Area */}
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={(event) => {
+              event.preventDefault();
               handleSend();
             }}
-            className="p-3 border-t border-[#06b6d4]/20 bg-black/80 flex items-center gap-2"
+            className="p-3 bg-[#080B11] border-t border-white/[0.08] shrink-0"
           >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about events, hackathon, KC College..."
-              className="flex-1 px-3.5 py-2.5 rounded-lg bg-black/70 border border-[#06b6d4]/25 focus:border-[#06b6d4] text-white font-['Plus_Jakarta_Sans'] text-xs outline-none transition-colors"
-            />
-            <button
-              type="submit"
-              className="p-2.5 rounded-lg bg-[#06b6d4] text-black hover:bg-[#22d3ee] transition-all cursor-pointer"
-              aria-label="Send message"
-            >
-              <Send className="w-4 h-4"/>
-            </button>
+            <div className="flex items-center gap-2 rounded-xl bg-[#0D1119] border border-white/10 focus-within:border-[#55D9F4]/60 px-3 py-1.5 transition-colors duration-150">
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Ask BitCa v2.4 anything..."
+                aria-label="Ask BitCa v2.4 anything"
+                className="min-w-0 flex-1 bg-transparent text-[16px] sm:text-sm text-[#E8EDF5] placeholder:text-[#94A3B8]/70 outline-none py-1.5"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || isThinking}
+                aria-label="Send message"
+                className="w-9 h-9 rounded-lg bg-[#55D9F4] text-[#080B11] hover:bg-[#7CE3F7] disabled:bg-[#141923] disabled:text-[#94A3B8]/50 disabled:cursor-not-allowed flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55D9F4]/60"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </form>
-        </div>
+        </section>
       )}
-    </>
+    </div>
   );
 };
+
+export default ChatbotModal;
