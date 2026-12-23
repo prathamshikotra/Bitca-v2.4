@@ -12,6 +12,7 @@ interface SpinEntry {
 interface BuiltUniverseSpace {
   group: THREE.Group;
   shaderMaterials: THREE.ShaderMaterial[];
+  starMaterials: THREE.ShaderMaterial[];
   revealMaterials: { mat: THREE.Material; baseOpacity: number }[];
   spinners: SpinEntry[];
   disposables: { dispose: () => void }[];
@@ -21,6 +22,7 @@ export interface InteriorUniversesSystem {
   container: THREE.Group;
   showUniverse: (index: number | null, initialReveal?: number) => void;
   setReveal: (progress: number) => void;
+  setPixelRatio: (dpr: number) => void;
   update: (elapsedTime: number, delta: number) => void;
   dispose: () => void;
 }
@@ -401,12 +403,12 @@ function createAstrophotographySkyDome(
  *    Directly captures Reference Photo 1: razor-sharp 1-3px pinpoint stars + cobalt-blue jewels
  * ============================================================================ */
 
-function createAstrophotographyStarMaterial(): THREE.ShaderMaterial {
+function createAstrophotographyStarMaterial(pixelRatio = Math.min(window.devicePixelRatio || 1, 2)): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uReveal: { value: 1 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: pixelRatio },
     },
     vertexShader: /* glsl */ `
       attribute float aSize;
@@ -478,6 +480,7 @@ function createPhotorealisticGalaxyMaterial(
   seed: number,
   isEdgeOn = false
 ): THREE.ShaderMaterial {
+  const fbmOctaves = 5;
   return new THREE.ShaderMaterial({
     uniforms: {
       uCore: { value: new THREE.Color(scheme.coreHex) },
@@ -532,7 +535,7 @@ function createPhotorealisticGalaxyMaterial(
         float v = 0.0;
         float a = 0.5;
         mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < ${fbmOctaves}; i++) {
           v += a * noise2(p);
           p = rot * p * 2.05 + vec2(4.7, 2.3);
           a *= 0.5;
@@ -562,8 +565,8 @@ function createPhotorealisticGalaxyMaterial(
 
         float spiralPhase = wAngle * uArmCount + log(wR + 0.055) * uTightness;
         float armWave = 0.5 + 0.5 * cos(spiralPhase);
-        float armRidge = pow(armWave, 1.85);
-        float subArm = pow(0.5 + 0.5 * cos(spiralPhase * 2.0 + 1.1), 2.4) * 0.45;
+        float armRidge = pow(max(armWave, 0.0001), 1.85);
+        float subArm = pow(max(0.5 + 0.5 * cos(spiralPhase * 2.0 + 1.1), 0.0001), 2.4) * 0.45;
 
         // Smooth organic filamentary structure along arms
         float clump = fbm(vec2(cos(wAngle) * 3.8, sin(wAngle) * 3.8) * (1.2 + wR * 3.2) + uSeed);
@@ -578,7 +581,7 @@ function createPhotorealisticGalaxyMaterial(
         float diskEnvelope = exp(-r * 2.55) * (1.0 - smoothstep(0.68, 1.0, r));
 
         // DARK VEINED INTERSTELLAR DUST LANES cutting sharply across near side & trailing arm edge!
-        float dustWave = pow(0.5 + 0.5 * cos(spiralPhase - 0.85), 2.6);
+        float dustWave = pow(max(0.5 + 0.5 * cos(spiralPhase - 0.85), 0.0001), 2.6);
         float dustFbm = fbm(wp * 10.5 + vec2(uSeed * 1.4, -3.2));
         float nearSideBoost = smoothstep(-0.35, 0.45, -diskP.y + uAsym);
         float edgeBand = uEdgeOn * exp(-pow(p.y * 14.0 + (dustFbm - 0.5) * 1.4, 2.0));
@@ -737,11 +740,11 @@ function createVeilRemnantMaterial(innerHex: number, outerHex: number): THREE.Sh
 
       void main() {
         float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-        float rim = pow(1.0 - ndv, 3.0);
+        float rim = pow(max(1.0 - ndv, 0.0001), 3.0);
         float n1 = noise3(vPos * 6.5 + vec3(uTime * 0.04, 0.0, 1.4));
         float n2 = noise3(vPos * 14.0 - vec3(1.1, uTime * 0.05, 0.0));
         // Thin lace-like shockwave filaments (like the Veil Nebula)
-        float lace = pow(1.0 - abs(n1 * 2.0 - 1.0), 2.5) * 0.7 + pow(1.0 - abs(n2 * 2.0 - 1.0), 3.0) * 0.5;
+        float lace = pow(max(1.0 - abs(n1 * 2.0 - 1.0), 0.0001), 2.5) * 0.7 + pow(max(1.0 - abs(n2 * 2.0 - 1.0), 0.0001), 3.0) * 0.5;
 
         vec3 col = mix(uInner, uOuter, rim);
         float alpha = clamp(rim * lace * 0.95 * uReveal, 0.0, 0.78);
@@ -783,7 +786,7 @@ function createCometPlumeMaterial(ionHex: number, dustHex: number): THREE.Shader
         float comaHalo = exp(-dot(d, d) * 58.0) * 0.45;
 
         float tx = clamp(d.x / 0.84, 0.0, 1.0);
-        float maskTail = smoothstep(-0.02, 0.06, d.x) * pow(1.0 - tx, 1.8);
+        float maskTail = smoothstep(-0.02, 0.06, d.x) * pow(max(1.0 - tx, 0.0001), 1.8);
 
         // Straight crisp blue/tinted ion tail
         float ionWidth = 0.014 + tx * 0.055;
@@ -897,13 +900,15 @@ function buildPinpointStarfieldAndOpenClusters(
   profile: UniverseAstroProfile,
   textures: interfaceTextureSet,
   rand: () => number,
-  realm: BuiltUniverseSpace
+  realm: BuiltUniverseSpace,
+  pixelRatio: number
 ) {
-  const starMat = createAstrophotographyStarMaterial();
+  const starMat = createAstrophotographyStarMaterial(pixelRatio);
   realm.shaderMaterials.push(starMat);
+  realm.starMaterials.push(starMat);
   realm.disposables.push(starMat);
 
-  // 1. Main 16,000–18,000 3D Pinpoint Volumetric Starfield
+  // 1. Main 3D Pinpoint Volumetric Starfield
   const n = profile.starCount;
   const positions = new Float32Array(n * 3);
   const colors = new Float32Array(n * 3);
@@ -1000,7 +1005,8 @@ function buildPinpointStarfieldAndOpenClusters(
   parent.add(new THREE.Points(starGeo, starMat));
 
   // 2. Authentic Pleiades / Jewel-Box Open Star Clusters (like upper-right & mid-right of Ref Photo 1!)
-  for (let c = 0; c < profile.openClusterCount; c++) {
+  const clusterCount = profile.openClusterCount;
+  for (let c = 0; c < clusterCount; c++) {
     const side = c % 2 === 0 ? 1 : -1;
     const cx = side * (26 + rand() * 48);
     const cy = (rand() - 0.5) * 44;
@@ -1069,13 +1075,21 @@ function buildPhotorealisticGalaxies(
   textures: interfaceTextureSet,
   sharedPlane: THREE.PlaneGeometry,
   rand: () => number,
-  realm: BuiltUniverseSpace
+  realm: BuiltUniverseSpace,
+  pixelRatio: number
 ) {
-  const starMat = createAstrophotographyStarMaterial();
+  const starMat = createAstrophotographyStarMaterial(pixelRatio);
   realm.shaderMaterials.push(starMat);
+  realm.starMaterials.push(starMat);
   realm.disposables.push(starMat);
+  const cInner = new THREE.Color();
+  const cOuter = new THREE.Color();
+  const cOuterTint = new THREE.Color(0x93c5fd);
+  const cCore = new THREE.Color();
+  const cTmp = new THREE.Color();
 
-  for (let i = 0; i < profile.galaxyCount; i++) {
+  const galaxyTotal = profile.galaxyCount;
+  for (let i = 0; i < galaxyTotal; i++) {
     const scheme = profile.galaxySchemes[i % profile.galaxySchemes.length];
     const isEdgeOn = i % 5 === 3;
 
@@ -1117,7 +1131,11 @@ function buildPhotorealisticGalaxies(
       (rand() - 0.5) * 2.4
     );
 
-    const galMat = createPhotorealisticGalaxyMaterial(scheme, 12.7 + i * 7.3, isEdgeOn);
+    const galMat = createPhotorealisticGalaxyMaterial(
+      scheme,
+      12.7 + i * 7.3,
+      isEdgeOn
+    );
     realm.shaderMaterials.push(galMat);
     realm.disposables.push(galMat);
 
@@ -1134,10 +1152,9 @@ function buildPhotorealisticGalaxies(
       const sBright = new Float32Array(sCount);
       const sPhase = new Float32Array(sCount);
 
-      const cInner = new THREE.Color(scheme.innerArmHex);
-      const cOuter = new THREE.Color(scheme.outerArmHex).lerp(new THREE.Color(0x93c5fd), 0.45);
-      const cCore = new THREE.Color(scheme.coreHex);
-      const tmp = new THREE.Color();
+      cInner.setHex(scheme.innerArmHex);
+      cOuter.setHex(scheme.outerArmHex).lerp(cOuterTint, 0.45);
+      cCore.setHex(scheme.coreHex);
 
       for (let s = 0; s < sCount; s++) {
         const arm = s % scheme.armCount;
@@ -1148,10 +1165,10 @@ function buildPhotorealisticGalaxies(
         sPos[s * 3 + 1] = Math.sin(ang) * rad * (isEdgeOn ? 0.34 : 1.0);
         sPos[s * 3 + 2] = (rand() - 0.5) * scale * 0.05;
 
-        tmp.copy(cCore).lerp(cInner, Math.min(1, t * 1.4)).lerp(cOuter, Math.max(0, t - 0.45));
-        sCol[s * 3] = tmp.r;
-        sCol[s * 3 + 1] = tmp.g;
-        sCol[s * 3 + 2] = tmp.b;
+        cTmp.copy(cCore).lerp(cInner, Math.min(1, t * 1.4)).lerp(cOuter, Math.max(0, t - 0.45));
+        sCol[s * 3] = cTmp.r;
+        sCol[s * 3 + 1] = cTmp.g;
+        sCol[s * 3 + 2] = cTmp.b;
         sSize[s] = 0.8 + rand() * 1.0;
         sBright[s] = 0.35 + rand() * 0.55;
         sPhase[s] = rand() * Math.PI * 2;
@@ -1264,6 +1281,7 @@ function buildDeepSpaceObjects(
 
   // 5. Realistic Dark Carbonaceous & Silicate Space Rocks (Subtle Starlight Rim, Never Neon)
   const af = profile.darkAsteroids;
+  const asteroidCount = af.count;
   const rockGeo = new THREE.DodecahedronGeometry(0.58, 1);
   const posAttr = rockGeo.attributes.position as THREE.BufferAttribute;
   for (let v = 0; v < posAttr.count; v++) {
@@ -1282,13 +1300,13 @@ function buildDeepSpaceObjects(
     flatShading: true,
   });
 
-  const inst = new THREE.InstancedMesh(rockGeo, rockMat, af.count);
+  const inst = new THREE.InstancedMesh(rockGeo, rockMat, asteroidCount);
   const dummy = new THREE.Object3D();
   const baseCol = new THREE.Color(0x2c2b30);
   const paleCol = new THREE.Color(0x52525b);
   const cTmp = new THREE.Color();
 
-  for (let i = 0; i < af.count; i++) {
+  for (let i = 0; i < asteroidCount; i++) {
     let ax = af.center[0] + (rand() - 0.5) * af.spread[0];
     let ay = af.center[1] + (rand() - 0.5) * af.spread[1];
     let az = af.center[2] + (rand() - 0.5) * af.spread[2];
@@ -1349,18 +1367,27 @@ function buildDeepSpaceObjects(
 export function createInteriorUniversesSystem(
   destinations: UniverseDestination[],
   textures: interfaceTextureSet,
-  _maxAnisotropy = 4
+  _maxAnisotropy = 4,
+  evictInactiveRealms = false
 ): InteriorUniversesSystem {
   const container = new THREE.Group();
   container.visible = false;
 
   const builtRealms = new Map<number, BuiltUniverseSpace>();
+  const maxCachedRealms = evictInactiveRealms ? 1 : 2;
   const sharedSkySphere = new THREE.SphereGeometry(920, 48, 32);
   const sharedPlane = new THREE.PlaneGeometry(1, 1);
   const sharedSphere = new THREE.SphereGeometry(1, 32, 24);
 
   let activeIndex: number | null = null;
   let currentReveal = 0;
+  let currentPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+  function disposeRealmEntry(key: number, realm: BuiltUniverseSpace) {
+    container.remove(realm.group);
+    realm.disposables.forEach((d) => d.dispose());
+    builtRealms.delete(key);
+  }
 
   function buildRealm(dest: UniverseDestination): BuiltUniverseSpace {
     const profile = UNIVERSE_ASTRO_PROFILES[dest.heroType];
@@ -1370,6 +1397,7 @@ export function createInteriorUniversesSystem(
     const realm: BuiltUniverseSpace = {
       group,
       shaderMaterials: [],
+      starMaterials: [],
       revealMaterials: [],
       spinners: [],
       disposables: [],
@@ -1392,11 +1420,11 @@ export function createInteriorUniversesSystem(
     starRim.position.set(-80, -30, -40);
     group.add(starRim);
 
-    // 3. 16,000–18,000 Pinpoint Astrophotography Stars & Pleiades Open Clusters
-    buildPinpointStarfieldAndOpenClusters(group, profile, textures, rand, realm);
+    // 3. Pinpoint Astrophotography Stars & Pleiades Open Clusters
+    buildPinpointStarfieldAndOpenClusters(group, profile, textures, rand, realm, currentPixelRatio);
 
-    // 4. 19–23 Photorealistic Andromeda/Sombrero/Spiral Galaxies with Real Dark Dust Lanes & Dwarf Satellites
-    buildPhotorealisticGalaxies(group, profile, textures, sharedPlane, rand, realm);
+    // 4. Photorealistic Andromeda/Sombrero/Spiral Galaxies with Real Dark Dust Lanes & Dwarf Satellites
+    buildPhotorealisticGalaxies(group, profile, textures, sharedPlane, rand, realm, currentPixelRatio);
 
     // 5. Relativistic Black Holes, Veil Remnants, Comets, Dark Asteroids & Central Wormhole
     buildDeepSpaceObjects(group, profile, sharedPlane, sharedSphere, rand, realm);
@@ -1428,6 +1456,15 @@ export function createInteriorUniversesSystem(
     applyRevealToRealm(realm, currentReveal);
   }
 
+  function setPixelRatio(dpr: number) {
+    currentPixelRatio = dpr;
+    builtRealms.forEach((realm) => {
+      for (let i = 0; i < realm.starMaterials.length; i++) {
+        realm.starMaterials[i].uniforms.uPixelRatio.value = dpr;
+      }
+    });
+  }
+
   function showUniverse(index: number | null, initialReveal = 1.0) {
     if (activeIndex !== null) {
       const prev = builtRealms.get(activeIndex);
@@ -1436,12 +1473,28 @@ export function createInteriorUniversesSystem(
 
     activeIndex = index;
     if (index === null) {
+      if (evictInactiveRealms && builtRealms.size > 0) {
+        for (const [key, realm] of Array.from(builtRealms.entries())) {
+          disposeRealmEntry(key, realm);
+        }
+      }
       container.visible = false;
       return;
     }
 
     let realm = builtRealms.get(index);
-    if (!realm) {
+    if (realm) {
+      // Refresh LRU position
+      builtRealms.delete(index);
+      builtRealms.set(index, realm);
+    } else {
+      while (builtRealms.size >= maxCachedRealms) {
+        const oldestKey = builtRealms.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestRealm = builtRealms.get(oldestKey);
+        if (oldestRealm) disposeRealmEntry(oldestKey, oldestRealm);
+        else builtRealms.delete(oldestKey);
+      }
       const dest = destinations[index];
       if (!dest) return;
       realm = buildRealm(dest);
@@ -1487,6 +1540,7 @@ export function createInteriorUniversesSystem(
     container,
     showUniverse,
     setReveal,
+    setPixelRatio,
     update,
     dispose,
   };

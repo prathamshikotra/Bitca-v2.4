@@ -113,12 +113,14 @@ function createPlasmaLightningShader(
 
       void main() {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float ndotv = abs(dot(viewDir, normalize(vNormal)));
+        float normLen = length(vNormal);
+        vec3 safeNormal = normLen > 0.0001 ? vNormal / normLen : vec3(0.0, 0.0, 1.0);
+        float ndotv = abs(dot(viewDir, safeNormal));
 
         // Smooth Gaussian cross-section: zero hard cylindrical rim, pure volumetric gas falloff
         float softEdgeMask = smoothstep(0.0, 0.52, ndotv);
-        float coreBeam = pow(ndotv, 2.2);
-        float gasAura = pow(ndotv, 0.9) * softEdgeMask;
+        float coreBeam = pow(max(ndotv, 0.0001), 2.2);
+        float gasAura = pow(max(ndotv, 0.0001), 0.9) * softEdgeMask;
 
         // Domain-warped multi-layer plasma turbulence
         vec2 warpUv = vec2(vUv.x * 0.85 - uTime * 0.035, vUv.y * 1.5);
@@ -133,7 +135,7 @@ function createPlasmaLightningShader(
         float plasmaDensity = density1 * 0.65 + density2 * 0.55;
 
         // Sharp undulating lightning ridge inside the gas cloud
-        float lightningRidge = pow(clamp(plasmaDensity, 0.0, 1.0), 2.4) * coreBeam;
+        float lightningRidge = pow(clamp(plasmaDensity, 0.0001, 1.0), 2.4) * coreBeam;
 
         float uNorm = clamp(vUv.x / 3.0, 0.0, 1.0);
         float endFade = smoothstep(0.0, 0.09, uNorm) * smoothstep(1.0, 0.91, uNorm);
@@ -158,6 +160,7 @@ function createPlasmaLightningShader(
  * Renders thousands of closely-packed blue, red, and white stars that form the 3D neural branches.
  */
 function createBranchShinyStarShader(): THREE.ShaderMaterial {
+  const maxPointSize = '17.5';
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -187,7 +190,7 @@ function createBranchShinyStarShader(): THREE.ShaderMaterial {
 
         // Luminous pinpoint size scaled for 0.9999 intensity
         float ptSize = aSize * (0.90 + 0.38 * glint) * (142.0 / dist);
-        gl_PointSize = clamp(ptSize, 2.2, 17.5);
+        gl_PointSize = clamp(ptSize, 2.0, ${maxPointSize});
 
         gl_Position = projectionMatrix * mvPosition;
       }
@@ -230,7 +233,8 @@ function createBranchShinyStarShader(): THREE.ShaderMaterial {
 export function createCosmicFilamentsSystem(
   nodes: GalaxyNodeData[],
   connections: FilamentConnection[],
-  textures: interfaceTextureSet
+  textures: interfaceTextureSet,
+  _lowPowerMode = false
 ) {
   const container = new THREE.Group();
   const nodeMap = new Map<string, GalaxyNodeData>();
@@ -400,11 +404,11 @@ export function createCosmicFilamentsSystem(
     geomBuckets[conn.colorTint].push(veilGeo);
 
     // 2. Intertwined Secondary Star-Branch Curve
-    const subPts: THREE.Vector3[] = [];
+    const subPts: THREE.Vector3[] = Array.from({ length: 7 }, () => new THREE.Vector3());
     const phase = cIdx * 1.65;
     for (let step = 0; step <= 6; step++) {
       const u = step / 6;
-      const pt = mainCurve.getPoint(u);
+      const pt = mainCurve.getPoint(u, subPts[step]);
       const env = 0.25 + 0.75 * Math.sin(u * Math.PI);
       const offsetR = conn.thickness * 1.25 * env;
       const ang = phase + u * Math.PI * 3.0;
@@ -412,7 +416,6 @@ export function createCosmicFilamentsSystem(
         ortho2,
         Math.sin(ang) * offsetR
       );
-      subPts.push(pt);
     }
     const subCurve = new THREE.CatmullRomCurve3(subPts);
 
@@ -481,13 +484,14 @@ export function createCosmicFilamentsSystem(
   });
 
   // Luminous Plasma Hub Glows + Dense Star-Branch Root Clusters at EVERY Universe Node
+  const rootClusterCount = 22;
   nodes.forEach((n, m) => {
     hubGlowPositions.push(n.position[0], n.position[1], n.position[2]);
     const hubCol = m % 2 === 0 ? cWhiteViolet : m % 3 === 0 ? cMintCyan : cAmethyst;
     hubGlowColors.push(hubCol.r, hubCol.g, hubCol.b);
 
     _spinePoint.set(n.position[0], n.position[1], n.position[2]);
-    for (let j = 0; j < 22; j++) {
+    for (let j = 0; j < rootClusterCount; j++) {
       pushBranchShinyStar(_spinePoint, _up, _altUp, 1.45, 1.18, m * 7 + j);
     }
   });
@@ -521,7 +525,8 @@ export function createCosmicFilamentsSystem(
     }
   }
 
-  for (let i = 0; i < 180; i++) {
+  const outerMicroCount = 180;
+  for (let i = 0; i < outerMicroCount; i++) {
     const u1 = rand();
     const u2 = rand();
     const r = 92.0 + rand() * 95.0;
@@ -548,6 +553,9 @@ export function createCosmicFilamentsSystem(
   const _prev2 = new THREE.Vector3();
   const _cur1 = new THREE.Vector3();
   const _cur2 = new THREE.Vector3();
+  const microCtrlSteps = 5;
+  const microCtrlPool1 = Array.from({ length: microCtrlSteps - 1 }, () => new THREE.Vector3());
+  const microCtrlPool2 = Array.from({ length: microCtrlSteps - 1 }, () => new THREE.Vector3());
 
   function addBraidedMicroNeuralBridge(
     pA: THREE.Vector3,
@@ -564,20 +572,19 @@ export function createCosmicFilamentsSystem(
     const waveAmp = Math.min(2.1, dist * 0.13);
     const pts1: THREE.Vector3[] = [pA];
     const pts2: THREE.Vector3[] = [pA];
-    const ctrlSteps = 5;
 
-    for (let s = 1; s < ctrlSteps; s++) {
-      const u = s / ctrlSteps;
+    for (let s = 1; s < microCtrlSteps; s++) {
+      const u = s / microCtrlSteps;
       const env = Math.sin(u * Math.PI);
       const ang1 = u * Math.PI * 2.5 + seedIdx * 1.7;
       const ang2 = ang1 + Math.PI * 0.85;
 
-      const c1 = new THREE.Vector3()
+      const c1 = microCtrlPool1[s - 1]
         .lerpVectors(pA, pB, u)
         .addScaledVector(_mOrtho1, Math.cos(ang1) * waveAmp * env)
         .addScaledVector(_mOrtho2, Math.sin(ang1) * waveAmp * env);
 
-      const c2 = new THREE.Vector3()
+      const c2 = microCtrlPool2[s - 1]
         .lerpVectors(pA, pB, u)
         .addScaledVector(_mOrtho1, Math.cos(ang2) * waveAmp * 0.85 * env)
         .addScaledVector(_mOrtho2, Math.sin(ang2) * waveAmp * 0.85 * env);

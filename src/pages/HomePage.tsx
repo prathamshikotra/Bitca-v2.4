@@ -6,16 +6,22 @@ import { VisionexaSections } from '../components/visionexa/VisionexaSections';
 import { PeopleGallery } from '../components/PeopleGallery';
 import { EventsPortal } from '../components/EventsPortal';
 import { WhatWeDo } from '../components/WhatWeDo';
+import { SponsorsSection } from '../components/SponsorsSection';
 import { Footer } from '../components/Footer';
 import { ChatbotModal } from '../components/ChatbotModal';
 import CosmicCanvas from '../components/CosmicCanvas';
 
 interface HomePageProps {
   onBreachPortal: () => void;
+  onEnterTechverse?: () => void;
   onPrefetchPortal?: () => void;
 }
 
-export const HomePage: React.FC<HomePageProps> = ({ onBreachPortal, onPrefetchPortal }) => {
+export const HomePage: React.FC<HomePageProps> = ({
+  onBreachPortal,
+  onEnterTechverse,
+  onPrefetchPortal,
+}) => {
   const [soundEnabled] = useState(false);
 
   // 3D Canvas Scroll Tracking Refs
@@ -56,7 +62,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onBreachPortal, onPrefetchPo
         <Navbar />
 
         <main className="flex-1">
-          <Hero soundEnabled={soundEnabled} />
+          <Hero
+            soundEnabled={soundEnabled}
+            onRegister={onEnterTechverse}
+            onPrefetchPortal={onPrefetchPortal}
+          />
           <AboutBitCA />
           <VisionexaSections />
           <PeopleGallery soundEnabled={soundEnabled} />
@@ -66,6 +76,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onBreachPortal, onPrefetchPo
             onPrefetchPortal={onPrefetchPortal}
           />
           <WhatWeDo />
+          <SponsorsSection />
         </main>
 
         <Footer />
