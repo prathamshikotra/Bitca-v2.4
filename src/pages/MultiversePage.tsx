@@ -8,18 +8,6 @@ import { CosmicTelemetry, CosmicWebCanvas, TravelStage } from '../components/Cos
 import { GalaxyNodeData, SimulationConfig } from '../types/cosmic';
 import { CAMERA_PRESETS, FEATURED_UNIVERSES } from '../three/cosmicData';
 
-const IS_DEBUG_QUERY =
-  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
-
-function emitPortalDebug(message: string, level: 'info' | 'warn' | 'error' = 'info') {
-  if (!IS_DEBUG_QUERY || typeof window === 'undefined') return;
-  window.dispatchEvent(
-    new CustomEvent('visionexa-debug', {
-      detail: { source: 'portal', level, message },
-    })
-  );
-}
-
 const DEFAULT_CONFIG: SimulationConfig = {
   filamentFlowSpeed: 1.0,
   galaxyRotationSpeed: 1.0,
@@ -151,58 +139,39 @@ function renderUniverseIcon(slug: string) {
 }
 
 interface MultiversePageProps {
-  onReturnHome?: (options?: { scrollToHero?: boolean }) => void;
-  initialPortalSlug?: string | null;
+  onReturnHome?: () => void;
 }
 
-export default function MultiversePage({
-  onReturnHome,
-  initialPortalSlug = null,
-}: MultiversePageProps) {
-  const initialDest = initialPortalSlug
-    ? FEATURED_UNIVERSES.find((u) => u.slug === initialPortalSlug) ?? null
-    : null;
-
+export default function MultiversePage({ onReturnHome }: MultiversePageProps) {
   const [selectedGalaxy, setSelectedGalaxy] = useState<GalaxyNodeData | null>(null);
   const [hoveredGalaxy, setHoveredGalaxy] = useState<GalaxyNodeData | null>(null);
-  const [activeUniverseIndex, setActiveUniverseIndex] = useState<number | null>(
-    initialDest ? initialDest.index : null
-  );
+  const [activeUniverseIndex, setActiveUniverseIndex] = useState<number | null>(null);
   const [travelTrigger, setTravelTrigger] = useState(0);
   const [isTraveling, setIsTraveling] = useState(false);
-  const [travelStage, setTravelStage] = useState<TravelStage>(
-    initialDest ? 'portal' : 'overview'
-  );
+  const [travelStage, setTravelStage] = useState<TravelStage>('overview');
   const [telemetry, setTelemetry] = useState<CosmicTelemetry>(INITIAL_TELEMETRY);
 
   // Portal (mascot-section) state
-  const [portalMounted, setPortalMounted] = useState(Boolean(initialDest));
+  const [portalMounted, setPortalMounted] = useState(false);
   const [portalInteractive, setPortalInteractive] = useState(false);
-  const [portalInitialSlug, setPortalInitialSlug] = useState<string>(
-    initialDest ? initialDest.slug : 'techverse'
-  );
-  const [portalInitialRequestId, setPortalInitialRequestId] = useState(initialDest ? 1 : 0);
-  const [syncedPortalUniverseIndex, setSyncedPortalUniverseIndex] = useState<number | null>(
-    initialDest ? initialDest.index : null
-  );
-  const [portalLoadState, setPortalLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
-    initialDest ? 'loading' : 'idle'
-  );
+  const [portalInitialSlug, setPortalInitialSlug] = useState<string>('techverse');
+  const [portalInitialRequestId, setPortalInitialRequestId] = useState(0);
+  const [syncedPortalUniverseIndex, setSyncedPortalUniverseIndex] = useState<number | null>(null);
+  const [portalLoadState, setPortalLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [portalErrorMsg, setPortalErrorMsg] = useState<string | null>(null);
-  const [awaitingPortalArrival, setAwaitingPortalArrival] = useState(Boolean(initialDest));
+  const [awaitingPortalArrival, setAwaitingPortalArrival] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const portalWrapperRef = useRef<HTMLDivElement>(null);
   const portalFlashRef = useRef<HTMLDivElement>(null);
-  const desiredSlugRef = useRef<string>(initialDest ? initialDest.slug : 'techverse');
+  const desiredSlugRef = useRef<string>('techverse');
   const pendingPortalSwitchSlugRef = useRef<string | null>(null);
   const lastLoadedPortalSlugRef = useRef<string | null>(null);
   const iframeDomLoadedRef = useRef<boolean>(false);
   const readyUniverseSlugRef = useRef<string | null>(null);
-  const requestIdRef = useRef<number>(initialDest ? 1 : 0);
-  const awaitingPortalReadyRef = useRef<boolean>(Boolean(initialDest));
+  const requestIdRef = useRef<number>(0);
+  const awaitingPortalReadyRef = useRef<boolean>(false);
   const portalLoadTimerRef = useRef<number | null>(null);
-  const initialPortalSlugRef = useRef<string | null>(initialDest ? initialDest.slug : null);
 
   const clearPortalLoadTimer = useCallback(() => {
     if (portalLoadTimerRef.current !== null) {
@@ -422,12 +391,8 @@ export default function MultiversePage({
   }, [clearPortalLoadTimer]);
 
   useEffect(() => {
-    if (initialPortalSlugRef.current) {
-      startPortalLoadTimeout(1, initialPortalSlugRef.current);
-      initialPortalSlugRef.current = null;
-    }
     return () => clearPortalLoadTimer();
-  }, [clearPortalLoadTimer, startPortalLoadTimeout]);
+  }, [clearPortalLoadTimer]);
 
   // Listen to messages from the embedded mascot-section experience with strict origin/source validation
   useEffect(() => {
@@ -441,12 +406,7 @@ export default function MultiversePage({
       if (!msg || typeof msg !== 'object') return;
 
       if (msg.type === 'RETURN_TO_NEXUS') {
-        emitPortalDebug('RETURN_TO_NEXUS');
         handleReturnOverview();
-      } else if (msg.type === 'RETURN_TO_HOME') {
-        emitPortalDebug('RETURN_TO_HOME');
-        clearPortalLoadTimer();
-        onReturnHome?.({ scrollToHero: true });
       } else if (
         msg.type === 'UNIVERSE_CHANGED' &&
         typeof msg.universe === 'string' &&
@@ -455,7 +415,6 @@ export default function MultiversePage({
         if (msg.requestId !== requestIdRef.current || !portalInteractive) return;
         const matched = FEATURED_UNIVERSES.find((u) => u.slug === msg.universe);
         if (matched) {
-          emitPortalDebug(`UNIVERSE_CHANGED -> ${matched.slug} (#${msg.requestId})`);
           pendingPortalSwitchSlugRef.current = matched.slug;
           desiredSlugRef.current = matched.slug;
           readyUniverseSlugRef.current = null;
@@ -474,7 +433,6 @@ export default function MultiversePage({
         if (msg.universe !== desiredSlugRef.current) {
           return;
         }
-        emitPortalDebug(`MASCOT_READY -> ${msg.universe} (#${msg.requestId})`);
         readyUniverseSlugRef.current = msg.universe;
         lastLoadedPortalSlugRef.current = msg.universe;
         pendingPortalSwitchSlugRef.current = null;
@@ -497,7 +455,6 @@ export default function MultiversePage({
           typeof msg.error === 'string' && msg.error.trim()
             ? msg.error
             : 'Unable to load universe textures. Please retry or return to the Multiverse.';
-        emitPortalDebug(`MASCOT_ERROR (${msg.universe}): ${errorText}`, 'error');
 
         if (portalInteractive) {
           const isRelevantSwitch =
@@ -550,7 +507,7 @@ export default function MultiversePage({
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [clearPortalLoadTimer, handleReturnOverview, onReturnHome, revealReadyPortal, portalInteractive]);
+  }, [clearPortalLoadTimer, handleReturnOverview, revealReadyPortal, portalInteractive]);
 
   const activeUniverse =
     activeUniverseIndex !== null
@@ -578,9 +535,9 @@ export default function MultiversePage({
       {onReturnHome && (
         <button
           type="button"
-          onClick={() => onReturnHome()}
+          onClick={onReturnHome}
           aria-label="Return to Home Page"
-          title="Return to BitCA v2.4 Home Page"
+          title="Return to BitCa v2.4 Home Page"
           className={`fixed top-[max(0.65rem,env(safe-area-inset-top))] left-[max(0.6rem,env(safe-area-inset-left))] sm:top-[max(0.95rem,env(safe-area-inset-top))] sm:left-[max(0.9rem,env(safe-area-inset-left))] z-20 transform-gpu inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2 rounded-full bg-[#071122]/80 backdrop-blur-2xl hover:bg-[#0d1d38]/90 border border-white/40 text-white hover:border-[#00D9FF] shadow-[0_10px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(0,217,255,0.2),inset_0_1px_1px_rgba(255,255,255,0.28)] text-[11px] sm:text-xs font-['Space_Mono'] font-bold tracking-[0.14em] uppercase transition-all duration-300 active:scale-95 cursor-pointer ${
             showCosmicNav
               ? 'opacity-100 translate-y-0 pointer-events-auto'
@@ -815,7 +772,6 @@ export default function MultiversePage({
         config={DEFAULT_CONFIG}
         activeUniverseIndex={activeUniverseIndex}
         travelTrigger={travelTrigger}
-        initialPortalUniverseIndex={initialDest ? initialDest.index : null}
         syncedPortalUniverseIndex={syncedPortalUniverseIndex}
         selectedGalaxy={selectedGalaxy}
         hoveredGalaxy={hoveredGalaxy}

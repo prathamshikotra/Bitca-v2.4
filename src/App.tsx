@@ -228,10 +228,7 @@ export default function App() {
             </div>
           }
         >
-          <MultiversePage
-            onReturnHome={handleReturnHome}
-            initialPortalSlug={directPortalUniverse}
-          />
+          <MultiversePage onReturnHome={handleReturnHome} />
         </Suspense>
       )}
 
